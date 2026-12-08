@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'Rais'
-  s.version          = '1.0.0'
+  s.version          = '1.1.0'
   s.summary          = 'The Raïs checkout inside your iOS app, drawn with native controls.'
   s.description      = 'RaisCheckout shows a Raïs payment in a native screen: card fields, saved cards, the bank code and the result, with light and dark mode and an appearance you can customize.'
   s.homepage         = 'https://rais.app/sdk'

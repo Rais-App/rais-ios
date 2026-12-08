@@ -5,7 +5,7 @@ import Foundation
 /// The bridge is a door from a web page into the app. It opens for the checkout page only, never for a bank's 3-D Secure page that the
 /// same web view navigates to on the way, so the rule is the same for both: the host the SDK was given, and only if it is trusted.
 enum CheckoutURL {
-    static let version = "1.0.0"
+    static let version = "1.1.0"
 
     /// `rais.app` and its subdomains, plus loopback addresses for local testing, plus what the integrator added.
     static func isTrusted(_ url: URL, additionalHosts: [String]) -> Bool {

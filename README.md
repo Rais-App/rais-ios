@@ -23,7 +23,7 @@ Your **server** creates the payment and owns the amount and the secret key. The 
 **Swift Package Manager**: Xcode ▸ File ▸ Add Package Dependencies…, enter `https://github.com/rais-app/rais-ios`, and add the `Rais` library to your app target. Or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/rais-app/rais-ios", from: "1.0.0")
+.package(url: "https://github.com/rais-app/rais-ios", from: "1.1.0")
 ```
 
 **CocoaPods**: `pod 'Rais', '~> 1.0'`
