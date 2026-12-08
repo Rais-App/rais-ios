@@ -18,6 +18,16 @@ final class CheckoutAPI {
         let field: String?
         /// The bank refused this code but its step goes on: another code can be tried.
         let retry: Bool
+        /// A card whose issuer can send the password again (Edahabia): how many sends are left, when the answer says so.
+        var resendLeft: Int? = nil
+        /// Seconds to wait before the password can be asked for again, when the answer says so.
+        var retryAfter: Int? = nil
+    }
+
+    /// The issuer sent a new password: how many sends are left, and how long to wait before asking again.
+    struct Resent {
+        let left: Int?
+        let retryAfter: Int
     }
 
     enum Failure: Error {
@@ -31,8 +41,9 @@ final class CheckoutAPI {
     enum Step {
         /// The attempt is over, paid or not: `order` names it at the bank (`nil` for a payment from a Raïs balance).
         case complete(order: String?)
-        /// The bank asks for the code it sent to the cardholder.
-        case code(maskedCard: String?)
+        /// The bank asks for the code it sent to the cardholder. `resendLeft`: the card's issuer lets the payer ask for it again, this many times more.
+        /// `length`: how many digits the code has when this card's issuer sends one that is not the bank's six (an Edahabia card: five).
+        case code(maskedCard: String?, resendLeft: Int?, length: Int?)
     }
 
     enum Method {
@@ -219,6 +230,14 @@ final class CheckoutAPI {
     }
 
     /// Abandons the bank's step that waits for its code, so the payer can start over. Moves no money.
+    /// "Send the code again": the card's issuer sends a new one-time password (only an Edahabia card's issuer has this; a refusal says why: too soon,
+    /// none left, the step is over).
+    func resendCode() async throws -> Resent {
+        let answer = try await call("otp/resend")
+        guard answer.json["status"] as? String == "ok" else { throw refusal(answer) }
+        return Resent(left: answer.json["left"] as? Int, retryAfter: answer.json["retry_after"] as? Int ?? 25)
+    }
+
     func cancelCode() async {
         _ = try? await call("otp/cancel")
     }
@@ -228,13 +247,14 @@ final class CheckoutAPI {
         _ = try? await call("raisid/signout")
     }
 
-    private func step(_ answer: Answer) throws -> Step {
+    func step(_ answer: Answer) throws -> Step {
         switch answer.json["status"] as? String {
         case "complete":
             let target = (answer.json["redirect"] as? String).flatMap { URLComponents(string: $0) }
             return .complete(order: target?.queryItems?.first { $0.name == "orderId" }?.value)
         case "otp_required":
-            return .code(maskedCard: answer.json["masked_pan"] as? String)
+            return .code(maskedCard: answer.json["masked_pan"] as? String, resendLeft: (answer.json["resend"] as? [String: Any])?["left"] as? Int,
+                         length: answer.json["otp_length"] as? Int)
         default:
             throw refusal(answer)
         }
@@ -328,7 +348,7 @@ final class CheckoutAPI {
 
     // MARK: Plumbing
 
-    private struct Answer {
+    struct Answer {
         let status: Int
         let json: [String: Any]
     }
@@ -362,9 +382,10 @@ final class CheckoutAPI {
         return Answer(status: response.statusCode, json: json)
     }
 
-    private func refusal(_ answer: Answer) -> Refusal {
+    func refusal(_ answer: Answer) -> Refusal {
         Refusal(status: answer.status, code: answer.json["code"] as? String, message: answer.json["message"] as? String,
-                field: answer.json["field"] as? String, retry: answer.json["retry"] as? Bool ?? false)
+                field: answer.json["field"] as? String, retry: answer.json["retry"] as? Bool ?? false,
+                resendLeft: (answer.json["resend"] as? [String: Any])?["left"] as? Int, retryAfter: answer.json["retry_after"] as? Int)
     }
 
     private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {

@@ -139,4 +139,45 @@ final class NativeCheckoutTests: XCTestCase {
         XCTAssertEqual(result.receipt?.mail?.known, "a***@example.dz")
         XCTAssertNil(result.confirming)
     }
+
+    // MARK: "Send the code again"
+
+    @MainActor private func api() throws -> CheckoutAPI {
+        let url = URL(string: "https://pay.rais.app/pay/\(id)")!
+        return CheckoutAPI(checkoutURL: url, location: try XCTUnwrap(CheckoutAPI.Location(url)), languageCode: nil)
+    }
+
+    @MainActor func testAnIssuerThatLetsThePayerAskAgainSaysSoWithTheStepThatAsksForTheCode() throws {
+        let step = try api().step(.init(status: 200, json: ["status": "otp_required", "masked_pan": "************0283", "resend": ["left": 2], "otp_length": 5]))
+        guard case let .code(masked, left, length) = step else { return XCTFail("not the code step: \(step)") }
+        XCTAssertEqual(masked, "************0283")
+        XCTAssertEqual(left, 2)
+        XCTAssertEqual(length, 5, "an Edahabia card's issuer sends five digits, not the bank's six")
+    }
+
+    @MainActor func testABankStepOffersNothingToSendAgain() throws {
+        let step = try api().step(.init(status: 200, json: ["status": "otp_required", "masked_pan": "628058******7215"]))
+        guard case let .code(_, left, length) = step else { return XCTFail("not the code step: \(step)") }
+        XCTAssertNil(left)
+        XCTAssertNil(length, "a bank's step names no length: the screen keeps the sheet's six")
+    }
+
+    @MainActor func testARefusedCodeSaysHowManySendsAreLeftAndARefusedResendSaysHowLongToWait() throws {
+        let wrong = try api().refusal(.init(status: 200, json: ["status": "error", "message": "Wrong password. Please retry", "retry": true, "resend": ["left": 1]]))
+        XCTAssertTrue(wrong.retry)
+        XCTAssertEqual(wrong.resendLeft, 1)
+        let tooSoon = try api().refusal(.init(status: 429, json: ["status": "error", "code": "resend_too_soon", "retry_after": 12]))
+        XCTAssertEqual(tooSoon.code, "resend_too_soon")
+        XCTAssertEqual(tooSoon.retryAfter, 12)
+        XCTAssertNil(tooSoon.resendLeft)
+    }
+
+    func testTheWordsForItAreTheServersAndTheirPlaceholdersAreFilledByTheScreen() {
+        let words = Words(table: ["otp.resend": "Send the code again", "js.otp_resend_wait": "You can ask again in {seconds} s.",
+                                  "js.otp_resend_left": "Codes left: {count}", "js.code.resend_too_soon": "Please wait a little."])
+        XCTAssertEqual(words["otp.resend"], "Send the code again")
+        XCTAssertEqual(words("js.otp_resend_wait", ["seconds": "17"]), "You can ask again in 17 s.")
+        XCTAssertEqual(words("js.otp_resend_left", ["count": "2"]), "Codes left: 2")
+        XCTAssertEqual(words.describing(.init(status: 429, code: "resend_too_soon", message: nil, field: nil, retry: false)), "Please wait a little.")
+    }
 }

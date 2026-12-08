@@ -5,6 +5,15 @@ final class CodeView: UIView {
     let code: CodeField
     private let problem = UILabel()
     private let context: SheetContext
+    /// "Send the code again" was pressed.
+    var onResend: (() -> Void)?
+    private let resendButton = UIButton(type: .system)
+    private let resendNote = UILabel()
+    private let resendRow = UIStackView()
+    private var resendLeft = 0
+    private var resendUntil = Date.distantPast
+    private var confirmedUntil = Date.distantPast
+    private var resendTimer: Timer?
 
     init(context: SheetContext, maskedCard: String?, length: Int) {
         self.context = context
@@ -66,12 +75,36 @@ final class CodeView: UIView {
             label.adjustsFontForContentSizeCategory = true
         }
 
-        let column = UIStackView(arrangedSubviews: [head, code, problem, warnCentered])
+        // "Send the code again": shown only for a card whose issuer offers it (`offerResend`); the button waits a little after each send, says how many
+        // are left, and is gone when none is.
+        resendButton.setTitle(words["otp.resend"], for: .normal)
+        resendButton.titleLabel?.font = theme.font(15, .semibold, style: .subheadline)
+        resendButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        resendButton.setTitleColor(theme.text, for: .normal)
+        resendButton.setTitleColor(theme.secondary, for: .disabled)
+        resendButton.accessibilityIdentifier = "rais.code.resend"
+        resendButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        resendButton.addAction(UIAction { [weak self] _ in self?.onResend?() }, for: .touchUpInside)
+        resendNote.font = theme.font(13, .regular, style: .footnote)
+        resendNote.textColor = theme.secondary
+        resendNote.textAlignment = .center
+        resendNote.numberOfLines = 0
+        resendNote.adjustsFontForContentSizeCategory = true
+        resendNote.accessibilityIdentifier = "rais.code.resend.note"
+        resendRow.axis = .vertical
+        resendRow.alignment = .center
+        resendRow.spacing = 0
+        resendRow.addArrangedSubview(resendButton)
+        resendRow.addArrangedSubview(resendNote)
+        resendRow.isHidden = true
+
+        let column = UIStackView(arrangedSubviews: [head, code, problem, resendRow, warnCentered])
         column.axis = .vertical
         column.spacing = 12
         column.setCustomSpacing(28, after: head)
         column.setCustomSpacing(20, after: problem)
         column.setCustomSpacing(20, after: code)
+        column.setCustomSpacing(12, after: resendRow)
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
         NSLayoutConstraint.activate([
@@ -83,6 +116,67 @@ final class CodeView: UIView {
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    deinit { resendTimer?.invalidate() }
+
+    // MARK: "Send the code again"
+
+    /// The issuer lets the payer ask for the password again, `left` more times (`nil` or 0: it does not, and nothing is shown). The button is
+    /// available again after `wait` seconds: an SMS needs time to arrive, and the issuer counts every send.
+    func offerResend(left: Int?, wait: Int = 25) {
+        guard let left, left > 0 else { resendRow.isHidden = true; return }
+        resendLeft = left
+        resendUntil = Date().addingTimeInterval(TimeInterval(wait))
+        resendRow.isHidden = false
+        tickResend()
+    }
+
+    /// The issuer says how many sends are left after a refused code.
+    func updateResendLeft(_ left: Int) {
+        guard !resendRow.isHidden else { return }
+        resendLeft = left
+        tickResend()
+    }
+
+    /// A new password was sent.
+    func didResend(left: Int?, wait: Int) {
+        resendLeft = left ?? max(0, resendLeft - 1)
+        resendUntil = Date().addingTimeInterval(TimeInterval(wait))
+        confirmedUntil = Date().addingTimeInterval(4)
+        setProblem(nil)
+        let sent = context.words["js.otp_resent"]
+        UIAccessibility.post(notification: .announcement, argument: sent)
+        code.code = ""
+        tickResend()
+    }
+
+    /// The press is being answered: the button is not available twice.
+    func resendInProgress() { resendButton.isEnabled = false }
+
+    /// The press was refused: the pause the issuer asked for (if any) and what is left are kept, and the countdown goes on.
+    func didNotResend(retryAfter: Int?, left: Int?) {
+        if let retryAfter { resendUntil = Date().addingTimeInterval(TimeInterval(retryAfter)) }
+        if let left { resendLeft = left }
+        tickResend()
+    }
+
+    private func tickResend() {
+        resendTimer?.invalidate()
+        guard resendLeft > 0 else { resendRow.isHidden = true; return }
+        let seconds = Int(ceil(resendUntil.timeIntervalSinceNow))
+        if Date() < confirmedUntil {
+            resendButton.isEnabled = false
+            resendNote.text = context.words["js.otp_resent"]
+        } else if seconds > 0 {
+            resendButton.isEnabled = false
+            resendNote.text = context.words("js.otp_resend_wait", ["seconds": String(seconds)])
+        } else {
+            resendButton.isEnabled = true
+            resendNote.text = context.words("js.otp_resend_left", ["count": String(resendLeft)])
+            return
+        }
+        resendTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in self?.tickResend() }
+    }
 
     /// Says what is wrong with the code under its cells; `nil` clears it.
     func setProblem(_ text: String?) {

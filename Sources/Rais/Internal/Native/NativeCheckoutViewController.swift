@@ -659,8 +659,10 @@ final class NativeCheckoutViewController: UIViewController {
             sessionUntil = nil
             // the button keeps spinning until the outcome is read: the payer never sees the form again in between
             load(.behindThePage) { try await api.sheet(order: order, fresh: order == nil) }
-        case .code(let masked):
-            let page = CodeView(context: context, maskedCard: masked, length: sheet?.pay?.otpLength ?? 6)
+        case .code(let masked, let resendLeft, let length):
+            let page = CodeView(context: context, maskedCard: masked, length: length ?? sheet?.pay?.otpLength ?? 6)
+            page.onResend = { [weak self] in self?.resendCode() }
+            page.offerResend(left: resendLeft)
             page.code.onChange = { [weak self, weak page] in
                 guard let self, let page else { return }
                 page.setProblem(nil)
@@ -748,6 +750,7 @@ final class NativeCheckoutViewController: UIViewController {
                     // the bank refused this code but its step goes on
                     codeView.code.code = ""
                     codeView.setProblem(context.words["js.otp_wrong"])
+                    if let left = refusal.resendLeft { codeView.updateResendLeft(left) }
                     self.primary.isEnabled = false
                     codeView.code.focus()
                 } else if refusal.status == 429 || refusal.code == "in_progress" || refusal.code == "gateway_unreachable" {
@@ -760,6 +763,35 @@ final class NativeCheckoutViewController: UIViewController {
             } catch {
                 guard let self, !self.finished else { return }
                 self.setBusy(false)
+                self.showNotice(context.words["js.connection"])
+            }
+        }
+    }
+
+    /// "Send the code again" (a card whose issuer offers it): the issuer sends a new one-time password.
+    private func resendCode() {
+        guard let api, let codeView, let context else { return }
+        showNotice(nil)
+        codeView.resendInProgress()
+        Task { [weak self] in
+            do {
+                let sent = try await api.resendCode()
+                guard let self, !self.finished else { return }
+                codeView.didResend(left: sent.left, wait: sent.retryAfter)
+                self.primary.isEnabled = false
+                codeView.code.focus()
+            } catch let refusal as CheckoutAPI.Refusal {
+                guard let self, !self.finished else { return }
+                if refusal.code == "otp_over" {
+                    self.returnToPayment(saying: context.words.describing(refusal))   // the step is over: back to the ways to pay, with the reason
+                    return
+                }
+                let none = refusal.code == "resend_exhausted" || refusal.code == "resend_unavailable"
+                codeView.didNotResend(retryAfter: refusal.retryAfter, left: none ? 0 : refusal.resendLeft)
+                self.showNotice(context.words.describing(refusal))
+            } catch {
+                guard let self, !self.finished else { return }
+                codeView.didNotResend(retryAfter: nil, left: nil)
                 self.showNotice(context.words["js.connection"])
             }
         }
