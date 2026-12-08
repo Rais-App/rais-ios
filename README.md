@@ -26,7 +26,11 @@ Your **server** creates the payment and owns the amount and the secret key. The 
 .package(url: "https://github.com/rais-app/rais-ios", from: "1.1.0")
 ```
 
-**CocoaPods**: `pod 'Rais', '~> 1.0'`
+**CocoaPods**: CocoaPods Trunk no longer takes new releases (it became read-only on 2 December 2026), so 1.1.0 is not there. Point the Podfile at this repository:
+
+```ruby
+pod 'Rais', :git => 'https://github.com/Rais-App/rais-ios.git', :tag => '1.1.0'
+```
 
 ## Show the checkout
 
